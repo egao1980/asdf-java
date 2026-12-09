@@ -91,6 +91,10 @@ system loads without the jars.")
 (defmethod asdf:perform ((o asdf:load-op) (c maven-dependencies)) (ensure-maven-dependencies c))
 (defmethod asdf:perform ((o asdf:load-source-op) (c maven-dependencies)) (ensure-maven-dependencies c))
 
+(defun system-maven-dependencies (system)
+  "SYSTEM's :MAVEN-DEPENDENCIES components, in order, nested modules included."
+  (%dependencies-components (asdf:find-system system)))
+
 (defun %dependencies-components (component)
   (if (typep component 'maven-dependencies)
       (list component)

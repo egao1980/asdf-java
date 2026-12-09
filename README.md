@@ -54,7 +54,19 @@ Read at load: bind the special around `load-system`, or set the variable before 
 | `*resolve-policy*` `:resolve` / `:never` | `ASDF_JAVA_RESOLVE_POLICY` | `:resolve` |
 | `*resolve-args*` | `ASDF_JAVA_RESOLVE_ARGS` (space separated) | none |
 | `*on-conflict*` `:error` / `:split` / `:accept` | `ASDF_JAVA_ON_CONFLICT` | `:error` |
+| `*lock-wait*` (seconds, `nil`: for good) | | `600` |
+| `*stale-lock-age*` (seconds) | | `3600` |
 | `*verbose*` | | `t`: one line per resolve |
+
+## Several images at once
+
+Only one image at a time resolves into a set. The lock is
+`<set>/.asdf-java/resolve.lock`, created atomically. Other images wait for
+it, then check the record again, so they don't resolve the same thing twice.
+After `*lock-wait*` seconds of waiting, they get `set-locked`, with restarts
+`wait` and `break-lock`. A lock older than `*stale-lock-age*` was left by a
+crashed image and is removed. `with-set-lock` takes the same lock for your
+own changes to a set.
 
 ## Conflicts
 
@@ -104,6 +116,7 @@ counts as what every system asked for.
 | `resolve-failed` (command, exit code, output) | see [Conflicts](#conflicts) |
 | `classpath-conflict` | see [Conflicts](#conflicts) |
 | `artifacts-not-resolved` (policy `:never`) | `continue`, `resolve` |
+| `set-locked` (another image resolving) | `wait`, `break-lock` |
 
 All of them are `asdf-java-error`. `delete-set` only deletes a directory
 that has `.asdf-java/`.
@@ -113,7 +126,7 @@ that has `.asdf-java/`.
 - `resolve-artifacts`, `artifacts-resolved-p`, `forget-artifacts`, `set-records`
 - `set-directory`, `set-root`, `set-classpath`, `set-classpath-string`, `delete-set`
 - `artifacts-set`, `split-artifacts`, `unsplit-artifacts`, `set-splits`, `set-pins`, `add-set-pins`
-- `system-classpath`, `ensure-maven-dependencies`, `maven-dependencies-set`
+- `system-classpath`, `system-maven-dependencies`, `with-set-lock`, `ensure-maven-dependencies`, `maven-dependencies-set`
 - `resolver`, `find-executable`, `resolve-command`, `maven-pom`, `parse-coordinates`
 
 ## Tests
@@ -123,7 +136,7 @@ placeholder jars) and resolve from it with coursier and with Maven, including
 a real `core:1.0` against `core:2.0` conflict. When a tool is missing on the
 host, its leg is skipped. Maven downloads its own plugins once.
 
-OCI: `ghcr.io/egao1980/cl-systems/asdf-java:0.1.0`
+OCI: `ghcr.io/egao1980/cl-systems/asdf-java:0.3.0`
 
 ## License
 

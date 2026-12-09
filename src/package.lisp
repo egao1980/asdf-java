@@ -9,6 +9,8 @@
    #:*resolve-policy*
    #:*resolve-args*
    #:*on-conflict*
+   #:*lock-wait*
+   #:*stale-lock-age*
    #:*verbose*
    ;; Classpath sets
    #:set-root
@@ -37,6 +39,9 @@
    #:add-pins
    #:accept
    #:resolve
+   #:wait
+   #:break-lock
+   #:with-set-lock
    ;; ASDF component
    #:maven-dependencies
    #:maven-dependencies-artifacts
@@ -46,6 +51,7 @@
    #:maven-dependencies-optional-p
    #:ensure-maven-dependencies
    #:system-classpath
+   #:system-maven-dependencies
    ;; Conditions
    #:asdf-java-error
    #:resolver-not-found
@@ -60,5 +66,7 @@
    #:classpath-conflict-changes
    #:classpath-conflict-owners
    #:artifacts-not-resolved
+   #:set-locked
+   #:set-locked-holder
    #:maven-dependencies-missing
    #:maven-dependencies-missing-cause))

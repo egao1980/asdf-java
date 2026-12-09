@@ -41,6 +41,14 @@ signals CLASSPATH-CONFLICT, whose restarts split, pin or accept. :SPLIT moves
 the system into its own set (USE-SEPARATE-SET). :ACCEPT keeps the versions
 the resolver picked (ACCEPT). NIL: $ASDF_JAVA_ON_CONFLICT, then :ERROR.")
 
+(defvar *lock-wait* 600
+  "Seconds to wait for another image's resolve into the same set before
+signalling SET-LOCKED (restarts WAIT, BREAK-LOCK). NIL: wait for good.")
+
+(defvar *stale-lock-age* 3600
+  "Seconds after which a resolve lock counts as left by a crashed image and
+is removed.")
+
 (defvar *verbose* t
   "T: one line on *STANDARD-OUTPUT* when a set resolves.")
 
@@ -116,6 +124,17 @@ with the joint one.")
              (format s "Maven artifacts of ~A are not resolved in ~A, and the resolve policy is :NEVER."
                      (resolve-error-owner c)
                      (uiop:native-namestring (resolve-error-set c))))))
+
+(define-condition set-locked (asdf-java-error)
+  ((set :initarg :set :reader resolve-error-set)
+   (holder :initarg :holder :reader set-locked-holder
+           :documentation "What the lock file says: (:host :lisp), or NIL."))
+  (:documentation "Another image has been resolving into the set for longer
+than *LOCK-WAIT*. Restarts: WAIT (another *LOCK-WAIT*), BREAK-LOCK.")
+  (:report (lambda (c s)
+             (format s "~A is locked by another resolve~@[ (~{~(~A~) ~A~^, ~})~]. Restarts: WAIT, BREAK-LOCK."
+                     (uiop:native-namestring (resolve-error-set c))
+                     (set-locked-holder c)))))
 
 ;;; Executables and settings
 
@@ -273,6 +292,86 @@ PACKAGING defaults to \"jar\", CLASSIFIER to NIL."
 (defun %make-record (owner artifacts repositories)
   (mapc #'parse-coordinates artifacts)
   (list :owner owner :artifacts (copy-list artifacts) :repositories (copy-list repositories)))
+
+;;; Resolve lock: <set>/.asdf-java/resolve.lock, created with O_EXCL
+;;; (OPEN :IF-EXISTS NIL), so one image at a time resolves into a set.
+;;; The others wait; a lock older than *STALE-LOCK-AGE* was left by a
+;;; crashed image and is removed. Same design as asdf-python's venv lock.
+
+(defvar *held-locks* '()
+  "Native namestrings of the sets this thread holds the resolve lock of.")
+
+(defun %lock-file (dir)
+  (merge-pathnames "resolve.lock" (%meta dir)))
+
+(defun %try-lock (path token)
+  (ensure-directories-exist path)
+  (with-open-file (s path :direction :output :if-exists nil :if-does-not-exist :create)
+    (when s
+      (with-standard-io-syntax
+          (prin1 (list :token token :host (machine-instance)
+                       :lisp (lisp-implementation-type) :time (get-universal-time))
+                 s))
+      t)))
+
+(defun %lock-age (path)
+  "Seconds since PATH was written, or NIL when it is gone."
+  (handler-case (- (get-universal-time) (file-write-date path))
+    (file-error () nil)))
+
+(defun %remove-lock (path)
+  (handler-case (delete-file path)
+    (file-error () nil)))
+
+(defun %acquire-lock (dir token)
+  (let ((path (%lock-file dir))
+        (start (get-universal-time))
+        (noted nil))
+    (loop
+      (when (%try-lock path token)
+        (return path))
+      (let ((age (%lock-age path)))
+        (cond ((null age))                ; released meanwhile: try again
+              ((>= age *stale-lock-age*)
+               (%note "removing a stale resolve lock on ~A" (uiop:native-namestring dir))
+               (%remove-lock path))
+              (t
+               (unless noted
+                 (%note "waiting for another resolve into ~A" (uiop:native-namestring dir))
+                 (setf noted t))
+               (when (and *lock-wait* (>= (- (get-universal-time) start) *lock-wait*))
+                 (restart-case (error 'set-locked :set dir
+                                                  :holder (let ((r (%read-record-file path)))
+                                                            (and r (list :host (getf r :host)
+                                                                         :lisp (getf r :lisp)))))
+                   (wait ()
+                     :report "Keep waiting."
+                     (setf start (get-universal-time)))
+                   (break-lock ()
+                     :report "Remove the lock and take it."
+                     (%remove-lock path))))
+               (sleep 0.2)))))))
+
+(defun %release-lock (path token)
+  (when (equal (getf (%read-record-file path) :token) token)
+    (%remove-lock path)))
+
+(defun call-with-set-lock (set thunk)
+  (let* ((dir (set-directory set))
+         (key (uiop:native-namestring dir)))
+    (if (member key *held-locks* :test #'string=)
+        (funcall thunk)
+        (let* ((token (format nil "~36R-~36R" (get-universal-time)
+                              (random (expt 36 10) (make-random-state t))))
+               (path (%acquire-lock dir token))
+               (*held-locks* (cons key *held-locks*)))
+          (unwind-protect (funcall thunk)
+            (%release-lock path token))))))
+
+(defmacro with-set-lock ((&optional set) &body body)
+  "Run BODY holding SET's resolve lock: no other image resolves into it
+meanwhile. Nested uses for the same set share the lock."
+  `(call-with-set-lock ,set (lambda () ,@body)))
 
 (defun %record-matches-p (record stored)
   "STORED was resolved from RECORD's declared artifacts; :EFFECTIVE (what a
@@ -695,7 +794,9 @@ the set signal CLASSPATH-CONFLICT. Restarts:
   ACCEPT            conflict only: keep the versions the resolver picked
   CONTINUE          go on without
 *ON-CONFLICT* :SPLIT / :ACCEPT pick USE-SEPARATE-SET / ACCEPT itself. With
-policy :NEVER: CONTINUE and RESOLVE (resolve anyway)."
+policy :NEVER: CONTINUE and RESOLVE (resolve anyway). One image at a time
+resolves into a set (WITH-SET-LOCK); waiting longer than *LOCK-WAIT*
+signals SET-LOCKED."
   (let ((split (%split-target (set-directory set) owner)))
     (when split
       (return-from resolve-artifacts
@@ -704,9 +805,11 @@ policy :NEVER: CONTINUE and RESOLVE (resolve anyway)."
   (let* ((dir (set-directory set))
          (record (%make-record owner artifacts repositories))
          (effective artifacts))
-    (when (and (not force)
-               (uiop:probe-file* (%classpath-file dir))
-               (%record-matches-p record (%read-record-file (%record-file dir owner))))
+    (flet ((resolved-p ()
+             (and (not force)
+                  (uiop:probe-file* (%classpath-file dir))
+                  (%record-matches-p record (%read-record-file (%record-file dir owner))))))
+    (when (resolved-p)
       (return-from resolve-artifacts (values dir (set-classpath dir) nil)))
     (when (eq (%resolve-policy) :never)
       (restart-case (error 'artifacts-not-resolved :owner owner :set dir)
@@ -715,6 +818,10 @@ policy :NEVER: CONTINUE and RESOLVE (resolve anyway)."
           (return-from resolve-artifacts (values dir (set-classpath dir) nil)))
         (resolve ()
           :report "Resolve them anyway.")))
+    (with-set-lock (dir)
+    ;; Another image may have resolved the same while this one waited.
+    (when (resolved-p)
+      (return-from resolve-artifacts (values dir (set-classpath dir) nil)))
     (loop
       (restart-case
           (handler-bind ((classpath-conflict
@@ -751,4 +858,4 @@ policy :NEVER: CONTINUE and RESOLVE (resolve anyway)."
                                                  :owner owner :force force))))
         (continue ()
           :report "Go on without resolving them."
-          (return (values dir nil nil)))))))
+          (return (values dir nil nil)))))))))
