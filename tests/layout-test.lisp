@@ -26,10 +26,16 @@
     (with-env ("ASDF_JAVA_REPOSITORIES" "https://a/ https://b/")
       (ok (equal (aj::%repositories) '("https://a/" "https://b/"))))))
 
-(deftest coordinates
-  (ok (equal (multiple-value-list (aj:parse-coordinates "g.h:a:1.0")) '("g.h" "a" "1.0")))
-  (ok (signals (aj:parse-coordinates "g:a") 'aj:asdf-java-error))
-  (ok (signals (aj:parse-coordinates "g::1") 'aj:asdf-java-error)))
+(deftest-parametrize coordinates
+    ((text parsed)
+     ("g.h:a:1.0" '("g.h" "a" "1.0" "jar" nil))
+     ("g:a:zip:1.0" '("g" "a" "1.0" "zip" nil))
+     ("g:a:jar:natives:1.0" '("g" "a" "1.0" "jar" "natives")))
+  (ok (equal (multiple-value-list (aj:parse-coordinates text)) parsed)))
+
+(deftest-parametrize invalid-coordinates
+    ((text) ("g:a") ("g::1") ("g:a:jar::1") ("g:a:jar:natives:x:1") ("g:a:1:"))
+  (ok (signals (aj:parse-coordinates text) 'aj:asdf-java-error)))
 
 (deftest commands
   (if (null (skip-reason :coursier))
@@ -44,14 +50,40 @@
   (let ((pom (aj:maven-pom '("g:a:1") :repositories '("file:///r?x&y") :pins '("g:b:2"))))
     (ok (search "<dependency><groupId>g</groupId><artifactId>a</artifactId><version>1</version></dependency>" pom))
     (ok (search "<url>file:///r?x&amp;y</url>" pom) "XML-escaped")
-    (ok (search "<dependencyManagement>" pom) "pins as dependencyManagement")))
+    (ok (search "<dependencyManagement>" pom) "pins as dependencyManagement"))
+  (let ((pom (aj:maven-pom '("g:a:zip:1" "g:c:jar:natives:2") :pins '("g:c:jar:natives:2"))))
+    (ok (search "<artifactId>a</artifactId><version>1</version><type>zip</type></dependency>" pom)
+        "packaging as <type>")
+    (ok (= 2 (count-matches "<version>2</version><classifier>natives</classifier></dependency>" pom))
+        "classifier in dependencies and pins; jar needs no <type>"))
+  (when (null (skip-reason :coursier))
+    (let ((cmd (aj:resolve-command '("g:a:zip:1" "g:c:jar:natives:2") :resolver :coursier
+                                                                      :pins '("g:c:jar:natives:2")
+                                                                      :args nil)))
+      (ok (equal (rest cmd) '("fetch" "--classpath" "-V" "g:c:2" "-A" "jar,bundle,zip"
+                              "g:a:1,type=zip" "g:c:2,classifier=natives"))
+          "coursier attributes, -A for other packagings, plain pins"))))
+
+(defun count-matches (needle haystack)
+  (loop with start = 0
+        for pos = (search needle haystack :start2 start)
+        while pos
+        count t
+        do (setf start (1+ pos))))
 
 (deftest jar-keys
   (let ((jar #p"/home/u/.m2/repository/org/asdfjava/test/core/2.0/core-2.0.jar"))
     (ok (string= (aj::%jar-version jar) "2.0"))
     (ok (string= (aj::%display-artifact (aj::%jar-key jar)) "org.asdfjava.test:core"))
     (ok (aj::%direct-key-p (aj::%jar-key jar) "org.asdfjava.test:core:1.0"))
-    (ok (not (aj::%direct-key-p (aj::%jar-key jar) "org.other:core:1.0"))))
+    (ok (not (aj::%direct-key-p (aj::%jar-key jar) "org.other:core:1.0")))
+    (ok (aj::%direct-key-p (aj::%jar-key jar) "org.asdfjava.test:core:jar:natives:1.0")
+        "a classifier is the same artifact"))
+  (let* ((main #p"/r/org/asdfjava/test/core/2.0/core-2.0.jar")
+         (natives #p"/r/org/asdfjava/test/core/2.0/core-2.0-natives.jar")
+         (map (aj::%version-map (list main natives))))
+    (ok (string= (aj::%jar-key main) (aj::%jar-key natives)) "one key for both jars")
+    (ok (every (lambda (e) (string= (cdr e) "2.0")) map) "and one version"))
   (ok (string= (aj::%major "33.3.1-jre") "33"))
   (ok (string= (aj::%major "2.0") "2")))
 
