@@ -102,6 +102,25 @@
       (ok (find "alpha-1.0.jar" (jar-names cp) :test #'string=)))
     (ok (null (nth-value 2 (install-b))) "kept while b's declared artifacts stay the same")))
 
+(deftest-parametrize classifier-and-packaging
+    ((resolver) (:coursier) (:maven))
+  (with-resolver (root resolver)
+    (multiple-value-bind (dir cp)
+        (aj:resolve-artifacts (list (coords "core" "2.0")
+                                    (format nil "~A:core:jar:natives:2.0" *group*)
+                                    (format nil "~A:core:zip:2.0" *group*))
+                              :owner "a")
+      (declare (ignore dir))
+      (ok (equal (jar-names cp) '("core-2.0-natives.jar" "core-2.0.jar" "core-2.0.zip"))
+          "main jar, classifier jar and zip side by side"))
+    (ok (aj:resolve-artifacts (list (coords "new" "1.0")) :owner "b")
+        "core 2.0 from another system: same artifact and version, no conflict")
+    (multiple-value-bind (dir cp)
+        (aj:resolve-artifacts (list (format nil "~A:core:jar:natives:2.0" *group*)) :owner "c"
+                              :set "natives-only")
+      (declare (ignore dir))
+      (ok (equal (jar-names cp) '("core-2.0-natives.jar")) "a classifier alone"))))
+
 (deftest load-system
   (let* ((resolver (cond ((null (skip-reason :coursier)) :coursier)
                          ((null (skip-reason :maven)) :maven)))

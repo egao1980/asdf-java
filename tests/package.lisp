@@ -58,12 +58,15 @@
 (defun coords (artifact version)
   (format nil "~A:~A:~A" *group* artifact version))
 
+(defun version-directory (repo artifact version)
+  (merge-pathnames
+   (make-pathname :directory (append '(:relative)
+                                     (uiop:split-string *group* :separator ".")
+                                     (list artifact version)))
+   repo))
+
 (defun write-artifact (repo artifact version &optional dependency)
-  (let ((dir (merge-pathnames
-              (make-pathname :directory (append '(:relative)
-                                                (uiop:split-string *group* :separator ".")
-                                                (list artifact version)))
-              repo)))
+  (let ((dir (version-directory repo artifact version)))
     (ensure-directories-exist dir)
     (with-open-file (s (merge-pathnames (format nil "~A-~A.pom" artifact version) dir)
                        :direction :output :if-exists :supersede)
@@ -78,9 +81,18 @@
                        :direction :output :if-exists :supersede)
       (format s "placeholder ~A ~A~%" artifact version))))
 
+(defparameter *extra-files*
+  '(("core" "2.0" "core-2.0-natives.jar") ("core" "2.0" "core-2.0.zip"))
+  "(artifact version file): a classifier jar and another packaging, beside
+the main jar in its version directory.")
+
 (defun make-repository (dir)
   (loop for (artifact version dependency) in *artifacts*
         do (write-artifact dir artifact version dependency))
+  (loop for (artifact version file) in *extra-files*
+        do (with-open-file (s (merge-pathnames file (version-directory dir artifact version))
+                              :direction :output :if-exists :supersede)
+             (format s "placeholder ~A~%" file)))
   dir)
 
 (defun file-url (dir)

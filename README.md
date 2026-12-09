@@ -25,13 +25,18 @@ A set holds only records and the classpath.
 Resolution (parent POMs, BOMs, scopes, exclusions) is done by a real Maven
 resolver:
 
-- `:coursier` (`cs` or `coursier` on `PATH`): `coursier fetch --classpath`. On a version clash, the highest version wins.
+- `:coursier` (`cs` or `coursier` on `PATH`): `coursier fetch --classpath`. On a version clash, the highest version wins. Other packagings add `-A jar,bundle,<type>` (coursier keeps only jar and bundle by default).
 - `:maven` (`mvn`): a generated `pom.xml` and `mvn dependency:build-classpath`. On a version clash, the nearest declaration wins. GitHub's hosted runners ship it.
 - `:auto`: coursier when found, else Maven.
 
 ## Component options
 
-- `:artifacts ("group:artifact:version" …)`
+- `:artifacts ("group:artifact:version" …)`. Coordinates follow Maven's order:
+  - `group:artifact:version`: the main jar.
+  - `group:artifact:packaging:version`: another packaging (Maven `<type>`, coursier `type=`), e.g. `org.example:fonts:zip:1.0`.
+  - `group:artifact:packaging:classifier:version`: a classifier artifact, e.g. `org.lwjgl:lwjgl:jar:natives-linux:3.3.4`. List the main jar too if you need both.
+
+  Pins (`add-set-pins`, the `ADD-PINS` restart) take the same forms; only group, artifact and version count for coursier.
 - `:repositories ("https://…")`: extra repositories. Maven Central is always used.
 - `:set "name"` (under the set root), `"/abs/path"`, or `:system` (`<system>/.asdf-java-set/`). Default: `"default"`, shared.
 - `:optional t`: no resolver or a failed resolve → warning `maven-dependencies-missing`; the system loads without the jars.

@@ -1,5 +1,5 @@
 (defsystem "asdf-java"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "ASDF component that resolves a system's Maven artifacts into a classpath set shared across systems (coursier or Maven), for JVM bridges"
   :author "Nikolai Matiushev"
   :license "MIT"

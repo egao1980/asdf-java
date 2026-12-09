@@ -243,11 +243,19 @@ the resolver's cache. → T when deleted."
       t)))
 
 (defun parse-coordinates (coordinates)
-  "group:artifact:version → GROUP, ARTIFACT, VERSION."
+  "Maven coordinates → GROUP, ARTIFACT, VERSION, PACKAGING, CLASSIFIER.
+Forms (Maven's order): group:artifact:version,
+group:artifact:packaging:version, group:artifact:packaging:classifier:version.
+PACKAGING defaults to \"jar\", CLASSIFIER to NIL."
   (let ((parts (uiop:split-string coordinates :separator ":")))
-    (unless (and (= 3 (length parts)) (every (lambda (p) (plusp (length p))) parts))
-      (%fail "Maven coordinates are group:artifact:version, not ~S." coordinates))
-    (values-list parts)))
+    (unless (and (<= 3 (length parts) 5) (every (lambda (p) (plusp (length p))) parts))
+      (%fail "Maven coordinates are group:artifact[:packaging[:classifier]]:version, not ~S."
+             coordinates))
+    (destructuring-bind (g a &rest more) parts
+      (ecase (length more)
+        (1 (values g a (first more) "jar" nil))
+        (2 (values g a (second more) (first more) nil))
+        (3 (values g a (third more) (first more) (second more)))))))
 
 ;;; Records: <set>/.asdf-java/<owner>.sexp, one per owner. Each resolve
 ;;; passes every owner's artifacts, so the set holds one consistent classpath.
@@ -398,9 +406,11 @@ yet. → TARGET."
                (t (write-char ch s))))))
 
 (defun %dependency-xml (coordinates)
-  (multiple-value-bind (g a v) (parse-coordinates coordinates)
-    (format nil "<dependency><groupId>~A</groupId><artifactId>~A</artifactId><version>~A</version></dependency>"
-            (%xml g) (%xml a) (%xml v))))
+  (multiple-value-bind (g a v p c) (parse-coordinates coordinates)
+    (format nil "<dependency><groupId>~A</groupId><artifactId>~A</artifactId><version>~A</version>~@[<type>~A</type>~]~@[<classifier>~A</classifier>~]</dependency>"
+            (%xml g) (%xml a) (%xml v)
+            (and (string/= p "jar") (%xml p))
+            (and c (%xml c)))))
 
 (defun maven-pom (artifacts &key repositories pins)
   "A pom.xml whose dependencies are ARTIFACTS: REPOSITORIES as <repositories>,
@@ -423,16 +433,38 @@ PINS as <dependencyManagement>."
     (dolist (a artifacts) (format s "    ~A~%" (%dependency-xml a)))
     (format s "  </dependencies>~%</project>~%")))
 
+(defun %coursier-dependency (coordinates)
+  "COORDINATES in coursier's syntax: g:a:v[,type=P][,classifier=C]."
+  (multiple-value-bind (g a v p c) (parse-coordinates coordinates)
+    (format nil "~A:~A:~A~@[,type=~A~]~@[,classifier=~A~]"
+            g a v (and (string/= p "jar") p) c)))
+
+(defun %coursier-extra-types (artifacts)
+  "Packagings beyond jar / bundle: coursier fetch keeps only those two types
+unless -A names more."
+  (let ((types '()))
+    (dolist (a artifacts (nreverse types))
+      (let ((p (nth-value 3 (parse-coordinates a))))
+        (unless (member p '("jar" "bundle") :test #'string=)
+          (pushnew p types :test #'string=))))))
+
+(defun %coursier-pin (coordinates)
+  "-V forces a module's version: g:a:v, whatever the packaging or classifier."
+  (multiple-value-bind (g a v) (parse-coordinates coordinates)
+    (format nil "~A:~A:~A" g a v)))
+
 (defun resolve-command (artifacts &key (resolver (resolver)) repositories pins
-                                       (args (%resolve-args)) pom output)
+                                    (args (%resolve-args)) pom output)
   "Command list resolving ARTIFACTS to a classpath. :COURSIER prints it;
 :MAVEN reads POM (MAVEN-POM's text, written there first) and writes OUTPUT."
   (ecase resolver
     (:coursier
      `(,(%tool :coursier) "fetch" "--classpath"
        ,@(loop for r in repositories append (list "-r" r))
-       ,@(loop for p in pins append (list "-V" p))
-       ,@args ,@artifacts))
+       ,@(loop for p in pins append (list "-V" (%coursier-pin p)))
+       ,@(let ((types (%coursier-extra-types artifacts)))
+           (when types (list "-A" (format nil "jar,bundle~{,~A~}" types))))
+       ,@args ,@(mapcar #'%coursier-dependency artifacts)))
     (:maven
      `(,(%tool :maven) "-q" "-B" "-f" ,(uiop:native-namestring pom)
        "dependency:build-classpath"
