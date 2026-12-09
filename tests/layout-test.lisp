@@ -32,13 +32,15 @@
   (ok (signals (aj:parse-coordinates "g::1") 'aj:asdf-java-error)))
 
 (deftest commands
-  (let ((cmd (let ((aj:*resolve-args* nil))
-               (aj:resolve-command '("g:a:1") :resolver :coursier
-                                              :repositories '("file:///r") :pins '("g:b:2")
-                                              :args nil))))
-    (when (aj:find-executable "coursier")
-      (ok (equal (rest cmd) '("fetch" "--classpath" "-r" "file:///r" "-V" "g:b:2" "g:a:1"))
-          "coursier fetch")))
+  (if (null (skip-reason :coursier))
+      (let ((cmd (aj:resolve-command '("g:a:1") :resolver :coursier
+                                                :repositories '("file:///r") :pins '("g:b:2")
+                                                :args nil)))
+        (ok (equal (rest cmd) '("fetch" "--classpath" "-r" "file:///r" "-V" "g:b:2" "g:a:1"))
+            "coursier fetch"))
+      (ok (signals (aj:resolve-command '("g:a:1") :resolver :coursier :args nil)
+            'aj:resolver-not-found)
+          "no coursier: resolver-not-found"))
   (let ((pom (aj:maven-pom '("g:a:1") :repositories '("file:///r?x&y") :pins '("g:b:2"))))
     (ok (search "<dependency><groupId>g</groupId><artifactId>a</artifactId><version>1</version></dependency>" pom))
     (ok (search "<url>file:///r?x&amp;y</url>" pom) "XML-escaped")
