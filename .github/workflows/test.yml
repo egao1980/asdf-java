@@ -9,6 +9,6 @@ on:
 
 jobs:
   test:
-    uses: egao1980/cl-repository/.github/workflows/test-system.yml@agent/coursier-input-5c2d
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     with:
       coursier: "true"
