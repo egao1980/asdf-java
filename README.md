@@ -89,7 +89,7 @@ transitive library, passes.
 | `add-pins pins` | Forces versions for the whole set (coursier `-V`, Maven `dependencyManagement`), then resolves again | `set-pins` (setf-able) |
 | `use-value coords` | Resolves these artifacts for the system in place of its own | until its declared artifacts change |
 | `accept` | Keeps the versions the resolver picked | yes |
-| `retry`, `continue` | Resolves again / loads without | |
+| `asdf:retry`, `continue` | Resolves again / loads without | |
 
 ```lisp
 (let ((asdf-java:*on-conflict* :split)) (asdf:load-system "pdf-tools"))
@@ -136,7 +136,7 @@ placeholder jars) and resolve from it with coursier and with Maven, including
 a real `core:1.0` against `core:2.0` conflict. When a tool is missing on the
 host, its leg is skipped. Maven downloads its own plugins once.
 
-OCI: `ghcr.io/egao1980/cl-systems/asdf-java:0.3.0`
+OCI: `ghcr.io/egao1980/cl-systems/asdf-java:0.3.1`
 
 ## License
 

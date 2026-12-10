@@ -1,5 +1,6 @@
 (defpackage #:asdf-java
   (:use #:cl)
+  (:import-from #:asdf #:retry)          ; the restart name ASDF itself uses
   (:export
    ;; Settings, read at load time
    #:*set*
