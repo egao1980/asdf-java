@@ -12,3 +12,4 @@ jobs:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     with:
       coursier: "true"
+      maven: "true"
