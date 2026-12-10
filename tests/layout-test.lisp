@@ -133,3 +133,6 @@
                       (aj:resolve-artifacts '("g:a:1") :owner "o")))
                    (list (aj:set-directory) nil nil))
             "CONTINUE goes on without")))))
+
+(deftest retry-is-asdf-retry
+  (ok (eq 'aj::retry 'asdf:retry) "handlers name the restart as asdf:retry"))
